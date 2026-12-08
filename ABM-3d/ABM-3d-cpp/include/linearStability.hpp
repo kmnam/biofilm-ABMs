@@ -6,7 +6,7 @@
  *     Kee-Myoung Nam
  *
  * Last updated:
- *     9/20/2026
+ *     12/7/2026
  */
 
 #ifndef LINEAR_STABILITY_ANALYSIS_HPP
@@ -41,6 +41,13 @@ using Dual::DualNumber;
 using Dual::DualVector; 
 using Dual::DualMatrix;
 
+// A simple class that indicates how cell-body contacts should be modeled:
+// - DisallowContacts: If two cell bodies are contacting, then throw an 
+//   exception. 
+// - IgnoreCellBody: Treat the cell bodies as having the same elastic modulus
+//   as the surrounding matrix. 
+// - AllowRepulsiveContacts : Allow for repulsive contacts between cell
+//   bodies.  
 enum class JKRCellBodyContactMode
 {
     DisallowContacts, 
@@ -209,7 +216,7 @@ DualVector<T> getHertzianCellCellForce(const Ref<const Matrix<DualNumber<T>, Dyn
         }
     }
     
-    return -b; 
+    return -b;    // Forces should be anti-parallel to the distance vectors 
 }
 
 /**
@@ -470,7 +477,7 @@ DualVector<T> getJKRCellCellForce(const Ref<const Matrix<DualNumber<T>, Dynamic,
             DualNumber<T> lambda = c1 / (2 * w); 
             DualNumber<T> radius = 0.5 * (w + sqrt(w * w - 4 * (c2 + s + lambda)));
 
-            // Calculate the JKR force magnitude 
+            // Calculate the JKR force magnitude
             DualNumber<T> force = (4. / 3.) * E0 * pow(radius, 3) / Req;
             force -= (4 * sqrt(boost::math::constants::pi<T>() * pow(radius, 3) * gamma * E0));  
             b(Eigen::seqN(0, 3)) += force * dnorm; 
@@ -478,7 +485,7 @@ DualVector<T> getJKRCellCellForce(const Ref<const Matrix<DualNumber<T>, Dynamic,
         }
     }
     
-    return -b; 
+    return -b;    // Forces should be anti-parallel to the distance vectors 
 }
 
 /**
@@ -1537,20 +1544,96 @@ std::pair<Matrix<T, Dynamic, 6>, Matrix<T, Dynamic, 6> > getDormandPrinceUpdate(
     {
         // Get the piston-cell distance vector and overlap
         //
-        // For each endpoint, calculate the distance to the plane containing
-        // the piston coordinate and perpendicular to the piston orientation
+        // Calculate the shortest distance vector between each cell and piston,
+        // by comparing all four endpoint-to-endpoint distance vectors 
         Matrix<T, 3, 1> pi = r.row(i) - (length / 2) * n.row(i); 
         Matrix<T, 3, 1> qi = r.row(i) + (length / 2) * n.row(i);
         Matrix<T, 3, 1> r_piston = r_pistons.row(i - 1); 
-        Matrix<T, 3, 1> n_piston = n_pistons.row(i - 1);  
-        T pi_dist = n_piston.dot(pi - r_piston);
-        T qi_dist = n_piston.dot(qi - r_piston);
-        T dist = (pi_dist < qi_dist ? pi_dist : qi_dist);  
-        T overlap = (R - dist > 0 ? R - dist : 0.0);
+        Matrix<T, 3, 1> n_piston = n_pistons.row(i - 1);
+        Matrix<T, 3, 1> p_piston = r_piston - (length / 2) * n_piston; 
+        Matrix<T, 3, 1> q_piston = r_piston + (length / 2) * n_piston; 
+        std::vector<std::pair<T, int> > dists;
+        dists.emplace_back(std::make_pair((p_piston - pi).norm(), 0)); 
+        dists.emplace_back(std::make_pair((q_piston - pi).norm(), 1)); 
+        dists.emplace_back(std::make_pair((p_piston - qi).norm(), 2)); 
+        dists.emplace_back(std::make_pair((q_piston - qi).norm(), 3)); 
+        std::sort(
+            dists.begin(), dists.end(),
+            [](const std::pair<T, int>& left, const std::pair<T, int>& right)
+            {
+                return left.first < right.first; 
+            }
+        );
+        Matrix<T, 3, 1> dvec;
+        T si; 
+        if (dists[0].second == 0)
+        {
+            dvec = p_piston - pi;
+            si = -length / 2; 
+        }
+        else if (dists[0].second == 1)
+        {
+            dvec = q_piston - pi;
+            si = -length / 2; 
+        } 
+        else if (dists[0].second == 2)
+        {
+            dvec = p_piston - qi; 
+            si = length / 2; 
+        }
+        else if (dists[0].second == 3)
+        {
+            dvec = q_piston - qi; 
+            si = length / 2; 
+        }
+        T dist = dvec.norm(); 
+        T overlap = (2 * R - dist > 0 ? 2 * R - dist : 0.0);
 
         // Determine the corresponding external force
-        force_ext.row(i) = force_ext_prefactor * pow(overlap, 1.5) * n_piston.transpose(); 
-        force_ext_s(i) = (pi_dist < qi_dist ? -length / 2 : length / 2); 
+        //
+        // This should be anti-parallel to the distance vector, which goes 
+        // from cell to piston
+        if (overlap > 0)
+        {
+            Matrix<T, 3, 1> dnorm = dvec / dist;  
+            if (gamma == 0)
+            {
+                // Use a Hertzian repulsive force
+                force_ext.row(i) = -(4. / 3.) * E0 * sqrt(R / 2) * pow(overlap, 1.5) * dnorm.transpose();  
+            }
+            else
+            {
+                // Use a JKR contact force
+                //
+                // First, calculate the contact radius
+                //
+                // Here, we use the analytical formula derived by Parteli et al.
+                // based on the quartic formula
+                const T Req = R / 2; 
+                T c2 = -2 * Req * overlap;
+                T c1 = -4 * boost::math::constants::pi<T>() * gamma * Req * Req / E0;
+                T c0 = Req * Req * overlap * overlap; 
+                T P = -c2 * c2 / 12.0 - c0; 
+                T Q = -pow(c2, 3.0) / 108.0 + c0 * c2 / 3.0 - c1 * c1 / 8.0; 
+                T half_Q = Q / 2.0; 
+                T third_P = P / 3.0; 
+                T U = pow(-half_Q + sqrt(half_Q * half_Q + pow(third_P, 3.0)), 1.0 / 3.0); 
+                T s = -5 * c2 / 6.0; 
+                if (P != 0)
+                    s += (U - third_P / U); 
+                else 
+                    s -= pow(Q, 1.0 / 3.0); 
+                T w = sqrt(c2 + 2 * s);
+                T lambda = c1 / (2 * w); 
+                T radius = 0.5 * (w + sqrt(w * w - 4 * (c2 + s + lambda)));
+
+                // Calculate the JKR force magnitude 
+                T force = (4. / 3.) * E0 * pow(radius, 3) / Req;
+                force -= (4 * sqrt(boost::math::constants::pi<T>() * pow(radius, 3) * gamma * E0)); 
+                force_ext.row(i) = -force * dnorm.transpose();  
+            }
+            force_ext_s(i) = si;  
+        }
     } 
 
     // Get the velocities
@@ -1614,15 +1697,91 @@ std::pair<Matrix<T, Dynamic, 6>, Matrix<T, Dynamic, 6> > getDormandPrinceUpdate(
             Matrix<T, 3, 1> pij = ri.row(j) - (length / 2) * ni.row(j); 
             Matrix<T, 3, 1> qij = ri.row(j) + (length / 2) * ni.row(j);
             Matrix<T, 3, 1> r_piston = r_pistons_i.row(j - 1); 
-            Matrix<T, 3, 1> n_piston = n_pistons.row(j - 1);  
-            T pij_dist = n_piston.dot(pij - r_piston);
-            T qij_dist = n_piston.dot(qij - r_piston);
-            T dist = (pij_dist < qij_dist ? pij_dist : qij_dist);  
-            T overlap = (R - dist > 0 ? R - dist : 0.0);
+            Matrix<T, 3, 1> n_piston = n_pistons.row(j - 1); 
+            Matrix<T, 3, 1> p_piston = r_piston - (length / 2) * n_piston; 
+            Matrix<T, 3, 1> q_piston = r_piston + (length / 2) * n_piston; 
+            std::vector<std::pair<T, int> > dists;
+            dists.emplace_back(std::make_pair((p_piston - pij).norm(), 0)); 
+            dists.emplace_back(std::make_pair((q_piston - pij).norm(), 1)); 
+            dists.emplace_back(std::make_pair((p_piston - qij).norm(), 2)); 
+            dists.emplace_back(std::make_pair((q_piston - qij).norm(), 3)); 
+            std::sort(
+                dists.begin(), dists.end(),
+                [](const std::pair<T, int>& left, const std::pair<T, int>& right)
+                {
+                    return left.first < right.first; 
+                }
+            );
+            Matrix<T, 3, 1> dvec;
+            T sij; 
+            if (dists[0].second == 0)
+            {
+                dvec = p_piston - pij;
+                sij = -length / 2; 
+            }
+            else if (dists[0].second == 1)
+            {
+                dvec = q_piston - pij;
+                sij = -length / 2; 
+            } 
+            else if (dists[0].second == 2)
+            {
+                dvec = p_piston - qij; 
+                sij = length / 2; 
+            }
+            else if (dists[0].second == 3)
+            {
+                dvec = q_piston - qij; 
+                sij = length / 2; 
+            }
+            T dist = dvec.norm(); 
+            T overlap = (2 * R - dist > 0 ? 2 * R - dist : 0.0);
 
             // Determine the corresponding external force
-            force_ext.row(j) = force_ext_prefactor * pow(overlap, 1.5) * n_piston.transpose(); 
-            force_ext_s(j) = (pij_dist < qij_dist ? -length / 2 : length / 2);  
+            //
+            // This should be anti-parallel to the distance vector, which goes 
+            // from cell to piston
+            if (overlap > 0)
+            {
+                Matrix<T, 3, 1> dnorm = dvec / dist;  
+                if (gamma == 0)
+                {
+                    // Use a Hertzian repulsive force
+                    force_ext.row(j) = -(4. / 3.) * E0 * sqrt(R / 2) * pow(overlap, 1.5) * dnorm.transpose();  
+                }
+                else
+                {
+                    // Use a JKR contact force
+                    //
+                    // First, calculate the contact radius
+                    //
+                    // Here, we use the analytical formula derived by Parteli et al.
+                    // based on the quartic formula
+                    const T Req = R / 2; 
+                    T c2 = -2 * Req * overlap;
+                    T c1 = -4 * boost::math::constants::pi<T>() * gamma * Req * Req / E0;
+                    T c0 = Req * Req * overlap * overlap; 
+                    T P = -c2 * c2 / 12.0 - c0; 
+                    T Q = -pow(c2, 3.0) / 108.0 + c0 * c2 / 3.0 - c1 * c1 / 8.0; 
+                    T half_Q = Q / 2.0; 
+                    T third_P = P / 3.0; 
+                    T U = pow(-half_Q + sqrt(half_Q * half_Q + pow(third_P, 3.0)), 1.0 / 3.0); 
+                    T s = -5 * c2 / 6.0; 
+                    if (P != 0)
+                        s += (U - third_P / U); 
+                    else 
+                        s -= pow(Q, 1.0 / 3.0); 
+                    T w = sqrt(c2 + 2 * s);
+                    T lambda = c1 / (2 * w); 
+                    T radius = 0.5 * (w + sqrt(w * w - 4 * (c2 + s + lambda)));
+
+                    // Calculate the JKR force magnitude 
+                    T force = (4. / 3.) * E0 * pow(radius, 3) / Req;
+                    force -= (4 * sqrt(boost::math::constants::pi<T>() * pow(radius, 3) * gamma * E0)); 
+                    force_ext.row(j) = -force * dnorm.transpose(); 
+                }
+                force_ext_s(j) = sij;  
+            }
         } 
 
         // Calculate the corresponding velocity vector 
