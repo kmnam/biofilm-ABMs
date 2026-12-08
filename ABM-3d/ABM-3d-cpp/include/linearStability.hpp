@@ -1462,7 +1462,6 @@ Matrix<T, Dynamic, 6> getEnergyGradientDescentDirection(const Ref<const Matrix<T
  * @param gamma Cell-cell adhesion energy density.
  * @param r_pistons Piston coordinates.
  * @param n_pistons Piston orientations. 
- * @param force_ext_prefactor Prefactor for calculating the external forces. 
  * @param piston_velocity Piston velocity.  
  * @param stepsize Trial stepsize. 
  * @param ignore_neighbor_interactions If true, ignore interactions between
@@ -1485,7 +1484,6 @@ std::pair<Matrix<T, Dynamic, 6>, Matrix<T, Dynamic, 6> > getDormandPrinceUpdate(
                                                                                 const T gamma,
                                                                                 const Ref<const Matrix<T, Dynamic, 3> >& r_pistons,
                                                                                 const Ref<const Matrix<T, Dynamic, 3> >& n_pistons, 
-                                                                                const T force_ext_prefactor,
                                                                                 const T piston_velocity, 
                                                                                 const T stepsize,
                                                                                 const JKRCellBodyContactMode mode = JKRCellBodyContactMode::AllowRepulsiveContacts, 
@@ -1841,7 +1839,6 @@ std::pair<Matrix<T, Dynamic, 6>, Matrix<T, Dynamic, 6> > getDormandPrinceUpdate(
  * @param gamma Cell-cell adhesion energy density.
  * @param r_pistons Piston coordinates.
  * @param n_pistons Piston orientations. 
- * @param force_ext_prefactor Prefactor for calculating the external forces. 
  * @param piston_velocity Piston velocity.  
  * @param curr_stepsize Initial trial stepsize. 
  * @param r_tol Absolute tolerance for position coordinates. 
@@ -1870,7 +1867,6 @@ std::tuple<Matrix<T, Dynamic, 6>, T, T> getDormandPrinceUpdateWithAdaptedStepsiz
                                                                                   const T gamma,
                                                                                   const Ref<const Matrix<T, Dynamic, 3> >& r_pistons,
                                                                                   const Ref<const Matrix<T, Dynamic, 3> >& n_pistons, 
-                                                                                  const T force_ext_prefactor,
                                                                                   const T piston_velocity, 
                                                                                   const T curr_stepsize,
                                                                                   const T r_tol, 
@@ -1884,8 +1880,8 @@ std::tuple<Matrix<T, Dynamic, 6>, T, T> getDormandPrinceUpdateWithAdaptedStepsiz
     // Generate an initial Dormand-Prince update 
     auto result = getDormandPrinceUpdate<T>(
         r, n, constraints, length, R, Rcell, E0, Ecell, sigma0, eta0, eta1, 
-        gamma, r_pistons, n_pistons, force_ext_prefactor, piston_velocity, 
-        curr_stepsize, mode, ignore_neighbor_interactions
+        gamma, r_pistons, n_pistons, piston_velocity, curr_stepsize, mode,
+        ignore_neighbor_interactions
     );
     Matrix<T, Dynamic, 6> update_final = result.first; 
     Matrix<T, Dynamic, 6> update_error = result.second;
@@ -1956,8 +1952,8 @@ std::tuple<Matrix<T, Dynamic, 6>, T, T> getDormandPrinceUpdateWithAdaptedStepsiz
         // Re-try the Dormand-Prince step
         result = getDormandPrinceUpdate<T>(
             r, n, constraints, length, R, Rcell, E0, Ecell, sigma0, eta0, eta1, 
-            gamma, r_pistons, n_pistons, force_ext_prefactor, piston_velocity,
-            next_stepsize, mode, ignore_neighbor_interactions
+            gamma, r_pistons, n_pistons, piston_velocity, next_stepsize, mode,
+            ignore_neighbor_interactions
         );
         update_final = result.first; 
         update_error = result.second;

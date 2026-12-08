@@ -40,7 +40,6 @@ int main(int argc, char** argv)
     const T eta0 = static_cast<T>(json_data["eta_ambient"].as_double());
     const T eta1 = static_cast<T>(json_data["eta_surface"].as_double());
     const T length = static_cast<T>(json_data["length"].as_double()); 
-    const T overlap = static_cast<T>(json_data["overlap"].as_double());
     const T gamma = static_cast<T>(json_data["gamma"].as_double()); 
     const T min_overlap = static_cast<T>(json_data["min_overlap"].as_double()); 
     const T max_overlap = static_cast<T>(json_data["max_overlap"].as_double());
@@ -80,7 +79,29 @@ int main(int argc, char** argv)
     }
     else    // Otherwise, set to NaN
     {
-        overlap_crit = std::numeric_limits<T>::quiet_NaN(); 
+        throw std::runtime_error(
+            "Maximum overlap does not yield unstable initial configuration"
+        ); 
+    }
+
+    // Determine the initial overlap
+    T overlap;
+    try
+    {
+        overlap = static_cast<T>(json_data["overlap"].as_double());
+    }
+    catch (boost::wrapexcept<boost::system::system_error>& e)
+    {
+        try
+        {
+            overlap = overlap_crit * static_cast<T>(json_data["overlap_fold"].as_double());
+        }
+        catch (boost::wrapexcept<boost::system::system_error>& e)
+        {
+            throw std::runtime_error(
+                "Initial overlap distance was improperly specified" 
+            ); 
+        } 
     }
 
     // Configure simulation parameters
@@ -142,11 +163,10 @@ int main(int argc, char** argv)
             n_pistons.row(i) = -n.row(i + 1);
         } 
     }
-    const T force_ext_prefactor = (4. / 3.) * E0 * sqrt(R);
     T piston_travel_dist;
     try
     {
-        piston_travel_dist = json_data["piston_travel_dist"].as_int64(); 
+        piston_travel_dist = json_data["piston_travel_dist"].as_double(); 
     }
     catch (boost::wrapexcept<boost::system::system_error>& e)
     {
@@ -174,7 +194,7 @@ int main(int argc, char** argv)
             << "# max_overlap = " << max_overlap << std::endl
             << "# brent_tol = " << brent_tol << std::endl
             << "# brent_max_iter = " << brent_max_iter << std::endl
-            << "# overlap_crit = " << overlap_crit << std::endl 
+            << "# overlap_crit = " << overlap_crit << std::endl
             << "# init_theta_deg = " << init_theta << std::endl
             << "# piston_travel_dist = " << piston_travel_dist << std::endl
             << "# piston_velocity = " << piston_velocity << std::endl
@@ -198,9 +218,9 @@ int main(int argc, char** argv)
         // Take a Dormand-Prince step, update time, and update stepsize  
         auto result = getDormandPrinceUpdateWithAdaptedStepsize<T>(
             r, n, constraints, length, R, Rcell, E0, Ecell, sigma0, eta0, eta1,
-            gamma, r_pistons, n_pistons, force_ext_prefactor, piston_velocity,
-            stepsize, r_tol, n_tol, min_stepsize, max_stepsize, max_tries,
-            mode, ignore_neighbor_interactions
+            gamma, r_pistons, n_pistons, piston_velocity, stepsize, r_tol,
+            n_tol, min_stepsize, max_stepsize, max_tries, mode,
+            ignore_neighbor_interactions
         );
         Matrix<T, Dynamic, 6> update = std::get<0>(result);
         T curr_stepsize = std::get<1>(result);
