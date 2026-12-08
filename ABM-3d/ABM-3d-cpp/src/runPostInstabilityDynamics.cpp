@@ -3,7 +3,7 @@
  *     Kee-Myoung Nam
  *
  * Last updated:
- *     9/20/2026
+ *     12/7/2026
  */
 
 #include <iostream>
@@ -11,6 +11,7 @@
 #include <iomanip>
 #include <Eigen/Dense>
 #include "../include/linearStability.hpp"
+#include "../include/jkr.hpp"
 #include "../include/distances.hpp"
 #include "../include/utils.hpp"
 
@@ -42,7 +43,15 @@ int main(int argc, char** argv)
     const T overlap = static_cast<T>(json_data["overlap"].as_double());
     const T gamma = static_cast<T>(json_data["gamma"].as_double()); 
     const T min_overlap = static_cast<T>(json_data["min_overlap"].as_double()); 
-    const T max_overlap = static_cast<T>(json_data["max_overlap"].as_double()); 
+    const T max_overlap = static_cast<T>(json_data["max_overlap"].as_double());
+
+    // Identify the JKR equilibrium overlap, if gamma > 0
+    T eq_overlap = 0; 
+    if (gamma > 0)
+    {
+        T eqdist = jkrEquilibriumDistance<T>(R, E0, gamma, 1e-6, 2 * Rcell); 
+        eq_overlap = 2 * R - eqdist; 
+    }
 
     // Identify the critical overlap ... 
     //
@@ -113,7 +122,9 @@ int main(int argc, char** argv)
     Matrix<T, Dynamic, 3> r = coords_tilted(Eigen::all, Eigen::seqN(0, 3)); 
     Matrix<T, Dynamic, 3> n = coords_tilted(Eigen::all, Eigen::seqN(3, 3));
 
-    // Initialize piston positions and orientations 
+    // Initialize piston positions and orientations
+    //
+    // All piston orientations should point inward  
     const int n_cells = r.rows();  
     Matrix<T, Dynamic, 3> r_pistons(n_cells - 1, 3), n_pistons(n_cells - 1, 3);  
     for (int i = 0; i < n_cells - 1; ++i)
@@ -122,12 +133,12 @@ int main(int argc, char** argv)
         Matrix<T, 3, 1> q = r.row(i + 1) + (length / 2) * n.row(i + 1);
         if (p.norm() > q.norm())    // Cell orientation vector points inward
         { 
-            r_pistons.row(i) = p.transpose() - R * n.row(i + 1);
+            r_pistons.row(i) = p.transpose() - (2 * R - eq_overlap + length / 2) * n.row(i + 1);
             n_pistons.row(i) = n.row(i + 1); 
         } 
         else                        // Cell orientation vector points outward
         { 
-            r_pistons.row(i) = q.transpose() + R * n.row(i + 1); 
+            r_pistons.row(i) = q.transpose() + (2 * R - eq_overlap + length / 2) * n.row(i + 1); 
             n_pistons.row(i) = -n.row(i + 1);
         } 
     }
